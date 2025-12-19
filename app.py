@@ -231,6 +231,14 @@ if st.session_state.summary:
          "Website embed"]
     )
 
+    # Branding Option
+    with st.expander("✨ Branding & Customization"):
+        uploaded_logo = st.file_uploader(
+            "Upload Brand Logo", 
+            type=['png'], 
+            help="Optional: Upload a transparent PNG logo to automatically overlay it on the top-right corner."
+        )
+    
     # Construct the visual style string from the structured inputs
     visual_style = (
         f"Structure: {structure}. "
@@ -248,7 +256,12 @@ if st.session_state.summary:
         if True: # visual_style is always generated now
             with st.spinner("Designing infographic... (This may take a moment)"):
                 # 1. Generate Prompt
-                image_prompt, usage_prompt = pipeline.generate_infographic_prompt(st.session_state.summary, visual_style)
+                has_logo = uploaded_logo is not None
+                image_prompt, usage_prompt = pipeline.generate_infographic_prompt(
+                    st.session_state.summary, 
+                    visual_style, 
+                    include_logo_placeholder=has_logo
+                )
                 st.session_state.infographic_prompt = image_prompt
                 if usage_prompt:
                     st.session_state.token_usage.append({'step': 'Prompt Engineering', 'usage': usage_prompt})
@@ -262,7 +275,14 @@ if st.session_state.summary:
                     if image_part:
                          # Store binary data if possible to ensure persistence
                         if hasattr(image_part, 'inline_data'):
-                            st.session_state.infographic_image_data = image_part.inline_data.data
+                            image_data = image_part.inline_data.data
+                            
+                            # 3. Overlay Logo if provided
+                            if has_logo:
+                                with st.spinner("Applying branding..."):
+                                    image_data = pipeline.overlay_logo(image_data, uploaded_logo)
+                            
+                            st.session_state.infographic_image_data = image_data # Store final bytes
                         elif hasattr(image_part, 'file_uri'):
                              # Not ideal for session state mostly, but workable
                             st.session_state.infographic_image_data = image_part.file_uri
@@ -270,24 +290,46 @@ if st.session_state.summary:
                             st.warning(f"Unknown image format: {type(image_part)}")
                     else:
                         st.error("Failed to generate image (no data returned).")
+
                 else:
                     st.error("Failed to generate image prompt.")
 
-
     # Render Infographic if it exists in session state
     if st.session_state.infographic_image_data:
+        st.markdown("### 🖼️ Final Infographic")
         if st.session_state.infographic_prompt:
-            st.caption(f"Generated Prompt: {st.session_state.infographic_prompt}")
+            with st.expander("View Generation Prompt"):
+                st.caption(st.session_state.infographic_prompt)
         
         try:
             # Check if it looks like bytes (inline_data.data is bytes)
             if isinstance(st.session_state.infographic_image_data, (bytes, bytearray)):
                 st.image(st.session_state.infographic_image_data, caption="Generated Infographic", use_container_width=True)
+                
+                # Production Feature: Download Button
+                st.download_button(
+                    label="⬇️ Download Infographic",
+                    data=st.session_state.infographic_image_data,
+                    file_name="infographic.png",
+                    mime="image/png",
+                    use_container_width=True
+                )
+                
             # Check if it's a string (URL)
             elif isinstance(st.session_state.infographic_image_data, str):
                  st.image(st.session_state.infographic_image_data, caption="Generated Infographic", use_container_width=True)
         except Exception as e:
             st.error(f"Error displaying stored image: {e}")
+            
+    # Summary Download
+    if st.session_state.summary:
+        st.sidebar.markdown("---")
+        st.sidebar.download_button(
+            label="⬇️ Download Summary",
+            data=st.session_state.summary,
+            file_name="summary.md",
+            mime="text/markdown"
+        )
 
 # Sidebar: API Usage Stats
 with st.sidebar:

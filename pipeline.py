@@ -7,6 +7,8 @@ from youtube_transcript_api import YouTubeTranscriptApi
 import google.generativeai as genai
 from playwright.sync_api import sync_playwright
 import trafilatura
+from PIL import Image
+import io
 
 # Force unbuffered output
 sys.stdout.reconfigure(line_buffering=True)
@@ -147,7 +149,7 @@ Transcript:
         print(error_msg)
         return None, error_msg
 
-def generate_infographic_prompt(summary_text, visual_style, model_name=None):
+def generate_infographic_prompt(summary_text, visual_style, model_name=None, include_logo_placeholder=False):
     """Generates a detailed image prompt using the configured model (Groq or Gemini)."""
     if model_name is None:
         model_name = DEFAULT_TEXT_MODEL
@@ -171,6 +173,12 @@ def generate_infographic_prompt(summary_text, visual_style, model_name=None):
     OUTPUT FORMAT:
     Return ONLY the final prompt string. Do not include labels like "Prompt:" or typical chat conversation.
     """
+    
+    if include_logo_placeholder:
+        system_prompt = system_prompt.replace(
+            "INPUTS:", 
+            "INPUTS:\n    - LAYOUT CONSTRAINT (NEGATIVE SPACE): You MUST use a Left-Aligned Header layout. The Main Title and Subtitles must be on the TOP LEFT. The TOP RIGHT corner (approx 20% width) must be left COMPLETELY EMPTY as negative space (background color only). Do NOT draw any boxes, panels, frames, or containers in the top right. It must be seamless background. This is crucial for a post-process overlay."
+        )
 
     # --- GEMINI Logic ---
     api_key = os.getenv("GOOGLE_API_KEY")
@@ -226,6 +234,53 @@ def generate_infographic_image(image_prompt, model_name=DEFAULT_IMAGE_MODEL):
     except Exception as e:
         print(f"Error generating image with model '{model_name}': {e}")
         return None, None
+
+def overlay_logo(base_image_bytes, logo_file_buffer):
+    """
+    Overlays a logo onto the base image in the top-right corner.
+    
+    Args:
+        base_image_bytes (bytes): The main infographic image data.
+        logo_file_buffer (BytesIO): The uploaded logo file buffer.
+        
+    Returns:
+        bytes: The combined image as PNG bytes.
+    """
+    try:
+        # Load images
+        base_img = Image.open(io.BytesIO(base_image_bytes)).convert("RGBA")
+        logo_img = Image.open(logo_file_buffer).convert("RGBA")
+        
+        # Calculate resize for logo to fit loosely within 320x160 relative to 1080p
+        # 320/1920 ~= 0.166 width
+        # 160/1080 ~= 0.148 height
+        base_w, base_h = base_img.size
+        logo_w, logo_h = logo_img.size
+        
+        max_logo_w = int(base_w * 0.16)
+        max_logo_h = int(base_h * 0.14)
+        
+        # Maintain aspect ratio
+        ratio = min(max_logo_w / logo_w, max_logo_h / logo_h)
+        new_size = (int(logo_w * ratio), int(logo_h * ratio))
+        logo_img = logo_img.resize(new_size, Image.Resampling.LANCZOS)
+        
+        # Calculate Position (Top Right with padding)
+        padding = int(base_w * 0.02) # 2% padding
+        x_pos = base_w - new_size[0] - padding
+        y_pos = padding
+        
+        # Overlay
+        base_img.paste(logo_img, (x_pos, y_pos), logo_img)
+        
+        # Convert back to bytes
+        output_buffer = io.BytesIO()
+        base_img.save(output_buffer, format="PNG")
+        return output_buffer.getvalue()
+        
+    except Exception as e:
+        print(f"Error overlaying logo: {e}")
+        return base_image_bytes # Return original on failure
 
 def main():
     parser = argparse.ArgumentParser(description="YouTube Video Summarizer Pipeline")
